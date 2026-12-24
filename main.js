@@ -1,5 +1,5 @@
 function parseCMPonyUrl(url) {
-    const clipMPonyRegex = /^https:\/\/www\.clipmyhorse\.tv\/[a-z]{2}_[A-Z]{2}\/(ondemand|horse|live|events)\/(.+)/;
+    const clipMPonyRegex = /^https:\/\/www\.clipmyhorse\.tv\/(?:[a-z]{2}_[A-Z]{2}\/)?(ondemand|horse|live|events)\/(.+)/;
 
     // Check if it's a valid CMPony URL
     const isValidCMPonyUrl = clipMPonyRegex.test(url);
@@ -9,7 +9,8 @@ function parseCMPonyUrl(url) {
     }
 
     // Type A: slug segments may follow competition id before ?query (e.g. .../443288/csn-b-...?start_at=)
-    const typeAPathRegex = /\/event\/(\d+)\/competition\/(\d+)(?:\/[^?#]*)?/;
+    // Series pages link the same videos as /events/<eventId>/episodes/<competitionId>.
+    const typeAPathRegex = /\/events?\/(\d+)\/(?:competition|episodes)\/(\d+)(?:\/[^?#]*)?/;
 
     // Type B URL regex
     const typeBRegex = /\/horse\/([a-z0-9\-]+)#(\d+)/;
@@ -615,44 +616,104 @@ async function buildCompetitorRows(response) {
     return rows;
 }
 
-// Event overview pages list every competition as a <cmh-list-item href=".../competition/<id>/...">
-// whose <template> slots hold the title and an epoch timestamp.
-function parseCompetitionsFromEventHtml(html) {
-    var doc = new DOMParser().parseFromString(html, 'text/html');
-    var rows = [];
+// The site is a Next.js app: its page data is in self.__next_f.push([1,"<escaped text>"]) scripts.
+function nextDataFromHtml(html) {
+    var re = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
+    var text = '';
+    var m;
+    while ((m = re.exec(html || '')) !== null) {
+        try { text += JSON.parse(m[1]); } catch (e) { /* skip a malformed chunk */ }
+    }
+    return text;
+}
 
-    doc.querySelectorAll('cmh-list-item[href*="/competition/"]').forEach(function (item) {
-        var href = item.getAttribute('href');
-        if (!href) {
+// Every array stored under "<key>": in the page data, flattened into one list.
+function arraysFromNextData(text, key) {
+    var found = [];
+    var marker = '"' + key + '":[';
+    var from = 0;
+    var at;
+    while ((at = text.indexOf(marker, from)) !== -1) {
+        var start = at + marker.length - 1;
+        var depth = 0;
+        var inString = false;
+        var i = start;
+        for (; i < text.length; i++) {
+            var c = text[i];
+            if (inString) {
+                if (c === '\\') { i++; } else if (c === '"') { inString = false; }
+            } else if (c === '"') {
+                inString = true;
+            } else if (c === '[' || c === '{') {
+                depth++;
+            } else if ((c === ']' || c === '}') && --depth === 0) {
+                break;
+            }
+        }
+        try { found = found.concat(JSON.parse(text.slice(start, i + 1))); } catch (e) { /* not plain JSON */ }
+        from = start + 1;
+    }
+    return found;
+}
+
+// Event pages carry "competitions" (sport events) or "episodes" (series). Returns the live
+// arenas, the recordings, and the raw competitions. streamId is the /live/<id> id.
+function parseEventPage(html) {
+    var text = nextDataFromHtml(html);
+    var idMatch = text.match(/"eventId":"(\d+)"/);
+    var competitions = arraysFromNextData(text, 'competitions').filter(function (c) { return c && c.partId; });
+    var live = [];
+    var recordings = [];
+    var seen = {};
+
+    function addRecording(item, url) {
+        if (seen[item.partId]) {
             return;
         }
-
-        var title = '';
-        var epoch = null;
-        item.querySelectorAll('template').forEach(function (tpl) {
-            if (!tpl.content) {
-                return;
-            }
-            var dt = tpl.content.querySelector('local-date-time[timestamp]');
-            if (dt && epoch === null) {
-                var parsedEpoch = parseInt(dt.getAttribute('timestamp'), 10);
-                epoch = Number.isFinite(parsedEpoch) ? parsedEpoch : null;
-            }
-            // Drop the date block and the action buttons so only the competition name is left.
-            var clone = tpl.content.cloneNode(true);
-            clone.querySelectorAll('.competition-date, cmh-button').forEach(function (n) { n.remove(); });
-            title += ' ' + clone.textContent;
+        seen[item.partId] = true;
+        recordings.push({
+            main: item.title || ('Competition ' + item.partId),
+            sub: item.channelName || '',
+            right: item.startDate ? new Date(item.startDate).toLocaleString() : '',
+            streamId: item.streamId,
+            url: url
         });
+    }
 
-        title = title.replace(/\s+/g, ' ').trim();
-        rows.push({
-            main: title || href,
-            right: epoch ? new Date(epoch * 1000).toLocaleString() : '',
-            url: href.indexOf('http') === 0 ? href : 'https://www.clipmyhorse.tv' + href
-        });
+    competitions.forEach(function (c) {
+        if (c.isLive && c.streamId) {
+            if (!live.some(function (l) { return l.channelId === String(c.streamId); })) {
+                live.push({
+                    main: '🔴  Watch live',
+                    sub: [c.title, c.channelName].filter(Boolean).join('  •  ') || 'Live arena stream',
+                    kind: 'live',
+                    channelId: String(c.streamId)
+                });
+            }
+        } else if (c.isOnDemandAvailable && idMatch) {
+            addRecording(c, 'https://www.clipmyhorse.tv/en_US/ondemand/event/' + idMatch[1] + '/competition/' + c.partId);
+        }
+    });
+    arraysFromNextData(text, 'episodes').forEach(function (e) {
+        if (e && e.partId && e.href) {
+            addRecording(e, new URL(e.href, 'https://www.clipmyhorse.tv').href);
+        }
     });
 
-    return rows;
+    return { live: live, recordings: recordings, competitions: competitions };
+}
+
+// Whether a live playlist still answers; a finished event's CDN host errors or hangs.
+async function playlistResponds(playlistUrl) {
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 6000);
+    try {
+        return (await fetch(playlistUrl, { signal: controller.signal })).ok;
+    } catch (e) {
+        return false;
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -909,6 +970,18 @@ async function showLivePicker(parsedUrl, url) {
         || (response.streams && response.streams[0]);
     var subpartId = stream && stream.subpart_id;
 
+    // A finished /live/<id> link still gets playerdata, but its playlist is gone: offer that
+    // arena's recordings instead of opening a dead player.
+    var page = parseEventPage(html);
+    var ofThisStream = function (c) { return String(c.streamId) === String(parsedUrl.event_channel_id); };
+    var recordings = page.recordings.filter(ofThisStream);
+    if (recordings.length && !page.competitions.some(function (c) { return c.isLive && ofThisStream(c); })
+        && !(stream && stream.playlistfile && await playlistResponds(stream.playlistfile))) {
+        return showPicker('Live has ended — recordings', recordings, function (row) {
+            browseAndPlay(row.url);
+        });
+    }
+
     // The live socket has the real wall-clock time each rider appeared, which the player
     // turns into a DVR start. Without it (socket refused, e.g. by origin) fall back to the
     // timeline the archive uses, whose offsets a live playlist cannot reach back to.
@@ -963,16 +1036,11 @@ async function browseAndPlay(url) {
             return;
         }
 
-        var picks = [];
-        var dataPathMatch = html.match(/<cmh-video-player-live[^>]*\bdata-path="([^"]+)"/);
-        var idsMatch = dataPathMatch && dataPathMatch[1].match(/playerdata\/(\d+)\/(\d+)/);
-        if (idsMatch) {
-            picks.push({ main: '🔴  Watch live', sub: 'Live arena stream', kind: 'live', channelId: idsMatch[2] });
-        }
-        picks = picks.concat(parseCompetitionsFromEventHtml(html));
+        var page = parseEventPage(html);
+        var picks = page.live.concat(page.recordings);
 
         if (!picks.length) {
-            displayError('No live stream or competitions found on this event page.');
+            displayError('Nothing on this event page is live or available on demand right now.');
             return;
         }
 
