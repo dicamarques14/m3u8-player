@@ -1,6 +1,6 @@
 // The player page. Default: a plain <video> (hls.js where the browser has MSE but no native
 // HLS) with YouTube-style gestures. Opt-in: <movi-player>
-// (https://github.com/mrujjwalg/movi-player), switched on with the 🎞️ header button.
+// (https://github.com/mrujjwalg/movi-player), switched on with the film-strip header button.
 //
 // Compiled by esbuild (npm run build:player) with code splitting: this file is
 // player/player.js, and movi-player and hls.js are separate chunks loaded only when used.
@@ -81,10 +81,32 @@ function replaceUrlWithCurrentTime() {
     }
 }
 
-function showError(message: string) {
+let messageTimer = 0;
+
+function showMessage(message: string, isInfo: boolean) {
+    window.clearTimeout(messageTimer);
     errorBox.textContent = message;
+    errorBox.classList.toggle('is-info', isInfo);
     errorBox.style.display = 'block';
 }
+
+// Stays until tapped.
+function showError(message: string) {
+    showMessage(message, false);
+}
+
+// Goes away by itself.
+function showInfo(message: string) {
+    showMessage(message, true);
+    messageTimer = window.setTimeout(hideMessage, 5000);
+}
+
+function hideMessage() {
+    window.clearTimeout(messageTimer);
+    errorBox.style.display = 'none';
+}
+
+errorBox.addEventListener('click', hideMessage);
 
 // ---- the plain player: <video> + hls.js, with gestures -----------------------------------
 
@@ -192,8 +214,10 @@ async function mountPlain() {
     const video = document.createElement('video');
     video.controls = true;
     video.autoplay = true;
+    // Without this an iPhone jumps to its own fullscreen player, losing the gestures.
+    video.playsInline = true;
     video.volume = 0.3;
-    video.style.cssText = 'display:block;width:100%;height:100%;background:#000';
+    video.style.cssText = 'display:block;position:relative;width:100%;height:100%;background:#000';
     container.appendChild(video);
     activeMedia = video;
     allowPlaybackUrlSync = false;
@@ -303,7 +327,7 @@ async function prepareSource() {
     } catch (err) {
         // Not an archive-able stream (or the CDN refused): play it live rather than not at all.
         console.error('[player] could not rebuild the DVR', err);
-        showError('Could not rewind this live stream; playing it live.');
+        showInfo('Could not rewind this live stream; playing it live.');
     }
 }
 
@@ -321,8 +345,7 @@ void prepareSource().then(() => {
 // ---- header buttons ----------------------------------------------------------------------
 
 // Switch between the plain player and movi-player; reloads at the same position.
-engineBtn.classList.toggle('btn-light', useMovi);
-engineBtn.classList.toggle('btn-outline-light', !useMovi);
+engineBtn.setAttribute('aria-pressed', String(useMovi));
 engineBtn.title = useMovi ? 'Using movi-player (click for the plain video player)'
     : 'Using the plain video player (click for movi-player)';
 engineBtn.addEventListener('click', () => {
@@ -348,7 +371,7 @@ shareBtn.addEventListener('click', () => {
             .catch((err) => console.error('Error sharing', err));
     } else if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(shareUrl)
-            .then(() => alert('Link with timestamp copied to clipboard.'))
+            .then(() => showInfo('Link to this moment copied.'))
             .catch(() => prompt('Copy this link:', shareUrl));
     } else {
         prompt('Copy this link (includes current time):', shareUrl);

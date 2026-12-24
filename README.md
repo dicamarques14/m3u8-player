@@ -16,7 +16,7 @@ This website is tested on Google Chrome and Firefox desktop web browsers. Not te
 HLS), with double-tap on the left/right third (±10s) and keys: space/`k` play-pause, arrows seek
 5s / volume, `f` fullscreen, `m` mute.
 
-The 🎞️ header button switches to [movi-player](https://github.com/mrujjwalg/movi-player)
+The film-strip header button switches to [movi-player](https://github.com/mrujjwalg/movi-player)
 (`<movi-player>`, WebCodecs + FFmpeg-WASM; HLS through its bundled Shaka). Its controls, keys and
 gestures are movi-player's own (`fastseek`: arrows and double-tap seek ±10s). The choice is
 remembered in `localStorage`. WebCodecs needs a secure context: HTTPS or `localhost` (not a LAN IP
