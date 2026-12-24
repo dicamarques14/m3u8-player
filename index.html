@@ -1,9 +1,13 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#12141a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="robots" content="noindex, nofollow">
     <link rel="manifest" href="manifest.json" />
     <title>🦄 Unicorn Player 🦄</title>
@@ -30,22 +34,30 @@
         }
     </script>
     <style>
-        /* Rainbow background: https://www.joshwcomeau.com/react/rainbow-button/ — a diagonal,
-           corner-to-corner gradient that cycles hue so the colors keep moving. */
         body {
-            background: #14171a;
             overflow-x: hidden;
         }
 
+        /* Rainbow background: https://www.joshwcomeau.com/react/rainbow-button/ — a diagonal,
+           corner-to-corner gradient that cycles hue so the colors keep moving. lvh, so no gap
+           opens at the bottom when the phone's address bar slides away. */
         body::before {
             content: '';
             position: fixed;
-            inset: 0;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 100vh;
+            height: 100lvh;
             z-index: -1;
-            background: linear-gradient(135deg,
-                    #ff2400, #e81d8c, #7b2ff7, #00c2ff, #00e0a8, #a8ff00, #ffb700, #ff2400);
+            background: var(--rainbow);
             filter: saturate(1.4);
             animation: rainbow-hue 14s linear infinite;
+        }
+
+        /* Hidden behind the picker: stop repainting the screen for nothing. */
+        body.modal-open::before {
+            animation-play-state: paused;
         }
 
         @keyframes rainbow-hue {
@@ -54,112 +66,866 @@
             }
         }
 
-        /* Glass card so the h2/h3/form stay legible over whatever hue is behind them. */
-        #text-box>.text-center {
-            background: rgba(20, 23, 26, 0.55);
-            backdrop-filter: blur(10px);
-            border-radius: 1.5em;
-            padding: 1.5em 1em;
-        }
+        /* ---- home ---- */
 
-        #text-box {
+        /* min-height, not height: the card must be able to scroll when the keyboard is open
+           or the phone is in landscape. */
+        .home {
             display: flex;
-            justify-content: center;
             align-items: center;
-            height: 100%;
+            justify-content: center;
+            min-height: 100vh;
+            min-height: 100dvh;
+            padding: max(1rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
+                max(1rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
         }
 
-        .input-group {
+        /* Nearly solid instead of a blur: legible over every hue, and a backdrop blur over a
+           moving background is expensive on phones. */
+        .card-home {
             width: 100%;
-            max-width: 500px;
+            max-width: 460px;
+            padding: 1.5rem 1rem 1rem;
+            border-radius: 28px;
+            background: rgba(18, 20, 26, 0.9);
         }
 
-        .page-name {
-            margin: 0.5em 2.5em;
-            color: rgb(255, 255, 255);
-            font-size: 2.5em;
+        .brand {
+            margin-bottom: 1.5rem;
+            text-align: center;
+        }
+
+        .crest {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.35rem;
+            font-size: 1.75rem;
+            line-height: 1.2;
+        }
+
+        .crest .unicorn-rgb {
+            font-size: 3.5rem;
+        }
+
+        /* The horse emoji faces left; turn the first one so both look at the unicorn. */
+        .crest .facing-right {
+            transform: scaleX(-1);
+        }
+
+        .brand h1 {
+            margin: 0.5rem 0 0;
+            font-size: clamp(1.6rem, 7.6vw, 2.1rem);
+            font-weight: 800;
+            line-height: 1.1;
+        }
+
+        .brand p {
+            margin: 0.25rem 0 0;
+            color: var(--gold);
+            font-size: 1.05rem;
+            font-weight: 600;
+        }
+
+        .field {
+            position: relative;
+        }
+
+        /* 16px or more: below that iOS zooms the page when the field is focused. */
+        .field input {
+            display: block;
+            width: 100%;
+            height: 54px;
+            padding: 0 48px 0 1rem;
+            border: 2px solid var(--line);
+            border-radius: 16px;
+            background: var(--surface);
+            color: var(--text);
+            font-size: 1rem;
+            text-overflow: ellipsis;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        .field input::placeholder {
+            color: var(--muted);
+            opacity: 1;
+        }
+
+        .field input:focus {
+            border-color: var(--gold);
+            outline: none;
+        }
+
+        /* Ours is a full-size touch target and looks the same everywhere. */
+        .field input::-webkit-search-cancel-button {
+            display: none;
+        }
+
+        .field .icon-btn {
+            position: absolute;
+            top: 50%;
+            right: 5px;
+            margin-top: -22px;
+            color: var(--muted);
+        }
+
+        .field input:placeholder-shown+.icon-btn {
+            display: none;
+        }
+
+        .actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.625rem;
+            margin-top: 0.75rem;
+        }
+
+        .action {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            min-height: 52px;
+            border: 0;
+            border-radius: 16px;
+            background: var(--raised);
+            color: var(--text);
+            font-size: 1.0625rem;
+            font-weight: 600;
+        }
+
+        .action:active {
+            background: var(--line);
+        }
+
+        #play-btn {
+            grid-column: 1 / -1;
+            min-height: 58px;
+            background: var(--gold);
+            color: var(--ink);
+            font-size: 1.2rem;
+            font-weight: 800;
+        }
+
+        #play-btn:active {
+            background: #e6b52a;
+        }
+
+        .spinner {
+            flex: none;
+            width: 1.25em;
+            height: 1.25em;
+            border: 3px solid currentColor;
+            border-right-color: transparent;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .notice {
+            display: flex;
+            align-items: center;
+            padding: 0.25rem 0.25rem 0.25rem 1rem;
+            border-radius: 14px;
+            background: #5c1a26;
+            color: #fff;
+            font-size: 0.95rem;
+            line-height: 1.35;
+        }
+
+        /* Messages can quote a whole URL. */
+        .notice span {
+            flex: 1;
+            min-width: 0;
+            padding: 0.5rem 0;
+            overflow-wrap: anywhere;
         }
 
         #alert-box {
-            display: none;
-            /* Initially hidden */
-            margin-top: 1em;
+            margin-top: 0.75rem;
         }
 
-        #action-buttons>.btn+.btn {
-            margin-left: 0.5em;
+        #recent {
+            margin-top: 1.25rem;
+        }
+
+        #recent h2 {
+            margin: 0 0 0.25rem;
+            padding: 0 0.5rem;
+            color: var(--muted);
+            font-size: 0.95rem;
+            font-weight: 600;
         }
 
         #build-stamp {
-            position: fixed;
-            right: 0.5em;
-            bottom: 0.4em;
-            opacity: 0.5;
+            display: block;
+            margin-top: 0.5rem;
+            color: var(--muted);
+            font-size: 0.75rem;
+            text-align: center;
         }
 
-        #picker-list {
-            max-height: 60vh;
-            overflow-y: auto;
+        /* Phone held sideways: brand beside the form, so Play is on screen without scrolling. */
+        @media (orientation: landscape) and (max-height: 500px) {
+            .card-home {
+                display: grid;
+                grid-template-columns: 2fr 3fr;
+                column-gap: 1.25rem;
+                align-items: center;
+                max-width: 760px;
+                padding: 1rem;
+            }
+
+            .brand {
+                margin: 0;
+            }
+
+            #recent,
+            #build-stamp {
+                grid-column: 1 / -1;
+            }
         }
 
-        /* Rows are divs (they can contain their own ✕ button), so restore button affordances. */
+        /* ---- rows: shared by the picker and the recent links on the home card ---- */
+
         .picker-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .picker-hit {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            min-width: 0;
+            min-height: 60px;
+            padding: 0.5rem;
+            border: 0;
+            border-radius: 14px;
+            background: transparent;
+            color: var(--text);
             text-align: left;
-            cursor: pointer;
+        }
+
+        .picker-hit:active {
+            background: var(--raised);
+        }
+
+        @media (hover: hover) {
+            .picker-hit:hover {
+                background: var(--surface);
+            }
+        }
+
+        /* The start number, drawn like the white plate a horse wears on its bridle. */
+        .plate {
+            flex: none;
+            min-width: 48px;
+            padding: 0.3rem 0.35rem;
+            border-radius: 8px;
+            background: #fff;
+            color: #12141a;
+            font-size: 1.0625rem;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            line-height: 1.2;
+            text-align: center;
+        }
+
+        .row-icon {
+            flex: none;
+            width: 40px;
+            font-size: 1.5rem;
+            line-height: 1;
+            text-align: center;
+        }
+
+        .row-text {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .row-main {
+            display: block;
+            font-size: 1.0625rem;
+            font-weight: 600;
+            line-height: 1.25;
+            overflow-wrap: anywhere;
+        }
+
+        .row-sub {
+            display: block;
+            margin-top: 0.1rem;
+            color: var(--muted);
+            font-size: 0.9rem;
+            line-height: 1.3;
+        }
+
+        .row-link .row-main,
+        .row-link .row-sub {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .row-link .row-main::first-letter {
+            text-transform: uppercase;
+        }
+
+        .row-right {
+            flex: none;
+            color: var(--muted);
+            font-size: 0.9rem;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .plate~.row-right {
+            color: var(--gold);
+            font-weight: 600;
+        }
+
+        .picker-info span {
+            width: 26px;
+            height: 26px;
+            border: 2px solid currentColor;
+            border-radius: 50%;
+            font-size: 0.95rem;
+            font-weight: 800;
+            line-height: 22px;
+        }
+
+        .picker-info,
+        .picker-remove {
+            color: var(--muted);
+        }
+
+        .picker-info[aria-expanded="true"] {
+            color: var(--gold);
+        }
+
+        /* Watch live / start from the beginning. */
+        .row-hero {
+            margin-bottom: 0.5rem;
+            border-radius: 14px;
+            background: var(--raised);
+        }
+
+        .row-hero .picker-hit {
+            min-height: 64px;
+            padding: 0.6rem 1rem;
+        }
+
+        .row-hero .row-main {
+            font-size: 1.15rem;
+            font-weight: 800;
+        }
+
+        .live-dot {
+            flex: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: var(--live);
+            animation: live-pulse 1.6s ease-out infinite;
+        }
+
+        @keyframes live-pulse {
+            from {
+                box-shadow: 0 0 0 0 rgba(255, 82, 99, 0.7);
+            }
+
+            to {
+                box-shadow: 0 0 0 12px rgba(255, 82, 99, 0);
+            }
+        }
+
+        .play-mark {
+            color: var(--gold);
+            font-size: 1.25rem;
+        }
+
+        /* ---- picker ---- */
+
+        /* No Bootstrap .fade: while its transition runs, show/hide calls are ignored, so a quick
+           Back would leave the picker open. The content animates itself instead. */
+        #picker-modal .modal-content {
+            overflow: hidden;
+            border: 0;
+            background: var(--ink);
+            color: var(--text);
+            animation: picker-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+        }
+
+        @keyframes picker-in {
+            from {
+                transform: translateY(32px);
+            }
+        }
+
+        #picker-modal .modal-dialog {
+            display: flex;
+            height: calc(100% - 3.5rem);
+            max-width: 640px;
+        }
+
+        #picker-modal .modal-content {
+            max-height: 100%;
+            border-radius: 24px;
+        }
+
+        .picker-head {
+            flex: none;
+            position: relative;
+            padding: 0.5rem 0.5rem 0.75rem;
+            background: var(--surface);
+        }
+
+        /* Thin rainbow along the bar; it runs while something is loading. */
+        .picker-head::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 3px;
+            background: linear-gradient(90deg,
+                    #ff2400, #e81d8c, #7b2ff7, #00c2ff, #00e0a8, #a8ff00, #ffb700, #ff2400);
+            background-size: 200% 100%;
+        }
+
+        .is-busy .picker-head::after {
+            animation: strip-run 1s linear infinite;
+        }
+
+        @keyframes strip-run {
+            to {
+                background-position: -200% 0;
+            }
+        }
+
+        .picker-bar {
+            display: flex;
+            align-items: center;
+            min-height: 48px;
+        }
+
+        #picker-title {
+            flex: 1;
+            min-width: 0;
+            margin: 0;
+            padding: 0 0.5rem;
+            font-size: 1.15rem;
+            font-weight: 800;
+            line-height: 1.2;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            overflow: hidden;
+        }
+
+        .picker-tools {
+            padding: 0.25rem 0.25rem 0;
+        }
+
+        .picker-tools input {
+            height: 48px;
+            background: var(--ink);
+        }
+
+        /* Day and height chips: one swipeable line each. */
+        .chip-row {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+            overflow-x: auto;
+        }
+
+        .chip {
+            flex: none;
+            min-height: 44px;
+            padding: 0 0.9rem;
+            border: 1px solid var(--line);
+            border-radius: 22px;
+            background: transparent;
+            color: var(--text);
+        }
+
+        .chip[aria-pressed="true"] {
+            border-color: var(--gold);
+            background: var(--gold);
+            color: var(--ink);
+            font-weight: 700;
+        }
+
+        /* Event image above the list. */
+        .poster {
+            display: block;
+            width: 100%;
+            max-height: 30vh;
+            margin-bottom: 0.5rem;
+            border-radius: 14px;
+            object-fit: cover;
+        }
+
+        .flag {
+            height: 0.85em;
+            margin-right: 0.4em;
+            vertical-align: -0.05em;
+        }
+
+        .picker-meta {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            min-height: 44px;
+            margin-bottom: -0.5rem;
+            padding: 0 0.5rem;
+            color: var(--muted);
+            font-size: 0.95rem;
+        }
+
+        #picker-latest {
+            min-height: 44px;
+            margin-right: -0.5rem;
+            padding: 0 0.5rem;
+            border: 0;
+            background: transparent;
+            color: var(--gold);
+            font-weight: 600;
+        }
+
+        #picker-error {
+            flex: none;
+            margin: 0.5rem 0.5rem 0;
+        }
+
+        /* A plain block, not Bootstrap's flex .list-group: flex children shrink to fit the
+           screen and cut their own text off. */
+        #picker-list {
+            flex: 1;
+            min-height: 0;
+            padding: 0.5rem 0.5rem max(1rem, env(safe-area-inset-bottom));
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        #picker-list .picker-row+.picker-row:not(.row-hero) {
+            border-top: 1px solid var(--surface);
+        }
+
+        .is-busy #picker-list .picker-row {
+            opacity: 0.4;
+            pointer-events: none;
+            transition: opacity 0.15s;
+        }
+
+        .is-busy #picker-list .picker-row.is-picked {
+            opacity: 1;
+        }
+
+        /* Longines lists: a strip that scrolls sideways, above the riders. */
+        .picker-links {
+            display: flex;
+            gap: 0.5rem;
+            margin: 0 -0.5rem 0.5rem;
+            padding: 0.25rem 0.5rem;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+
+        .picker-links::-webkit-scrollbar {
+            display: none;
+        }
+
+        .picker-links a {
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            min-height: 44px;
+            padding: 0 1rem;
+            border: 1px solid var(--line);
+            border-radius: 22px;
+            color: var(--text);
+            font-size: 0.95rem;
+            font-weight: 600;
+            text-decoration: none;
+        }
+
+        .picker-links a:active {
+            background: var(--raised);
+        }
+
+        .picker-empty {
+            padding: 3rem 1.5rem;
+            text-align: center;
+        }
+
+        .picker-empty b {
+            display: block;
+            margin: 0.75rem 0 0.25rem;
+            font-size: 1.15rem;
+        }
+
+        .picker-empty span {
+            color: var(--muted);
+        }
+
+        .picker-empty .big {
+            color: inherit;
+            font-size: 3rem;
+            line-height: 1;
+        }
+
+        /* ---- horse / rider details ---- */
+
+        .picker-detail {
+            flex: 0 0 100%;
+            margin: 0.25rem 0 0.75rem;
+            padding: 0.875rem;
+            border-radius: 14px;
+            background: var(--surface);
+        }
+
+        .picker-detail h3 {
+            margin: 0 0 0.35rem;
+            font-size: 1.0625rem;
+            font-weight: 800;
+        }
+
+        .picker-detail *+h3 {
+            margin-top: 1.1rem;
+        }
+
+        .picker-detail dl {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            gap: 0.3rem 1rem;
+            margin: 0;
+            font-size: 0.95rem;
+            line-height: 1.35;
+        }
+
+        .picker-detail dt {
+            color: var(--muted);
+            font-weight: 400;
+        }
+
+        .picker-detail dd {
+            min-width: 0;
+            margin: 0;
+            overflow-wrap: anywhere;
+        }
+
+        /* Three generations in three equal columns: fits a 320px phone without side scrolling. */
+        .pedigree {
+            width: calc(100% + 6px);
+            table-layout: fixed;
+            border-collapse: separate;
+            border-spacing: 3px;
+            margin: 0 -3px;
+            font-size: 0.8125rem;
+            line-height: 1.25;
+        }
+
+        .pedigree td {
+            height: 38px;
+            padding: 0.3rem 0.45rem;
+            border-radius: 6px;
+            background: var(--raised);
+            overflow-wrap: anywhere;
+            hyphens: auto;
+            vertical-align: middle;
+        }
+
+        .pedigree .parent {
+            font-size: 0.9rem;
+            font-weight: 700;
+        }
+
+        .pedigree .parent small {
+            display: block;
+            font-size: 0.8125rem;
+            font-weight: 400;
+        }
+
+        .pedigree .line-father .parent {
+            color: var(--sire);
+        }
+
+        .pedigree .line-mother .parent {
+            color: var(--dam);
+        }
+
+        /* Phones: the picker takes the whole screen and only its list scrolls. --vv-* follow the
+           visible area while the keyboard is open (set in main.js). */
+        @media (max-width: 575.98px),
+        (max-height: 500px) {
+            #picker-modal {
+                top: var(--vv-top, 0);
+                height: var(--vv-height, 100%);
+                overflow: hidden;
+            }
+
+            #picker-modal .modal-dialog {
+                height: 100%;
+                max-width: none;
+                margin: 0;
+            }
+
+            #picker-modal .modal-content {
+                height: 100%;
+                border-radius: 0;
+            }
+
+            .picker-head {
+                padding-top: max(0.25rem, env(safe-area-inset-top));
+            }
+
+            .picker-head,
+            #picker-list {
+                padding-left: max(0.5rem, env(safe-area-inset-left));
+                padding-right: max(0.5rem, env(safe-area-inset-right));
+            }
+        }
+
+        /* Sideways the height is scarce: title, filter and count share one line. */
+        @media (orientation: landscape) and (max-height: 500px) {
+            .picker-head {
+                display: flex;
+                align-items: center;
+                padding-bottom: 0.5rem;
+            }
+
+            .picker-bar {
+                display: contents;
+            }
+
+            #picker-close {
+                order: 3;
+            }
+
+            .picker-tools {
+                display: flex;
+                align-items: center;
+                padding: 0;
+            }
+
+            .picker-tools input {
+                height: 44px;
+            }
+
+            .picker-meta {
+                gap: 0.5rem;
+                margin: 0;
+                white-space: nowrap;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+
+            body::before,
+            .live-dot,
+            #picker-modal .modal-content {
+                animation: none;
+            }
         }
     </style>
 </head>
 
 <body>
-    <div class="container h-100">
-        <div class="row h-100 justify-content-center align-items-center">
-            <div class="col-12" id="text-box">
-                <div class="text-center w-100">
-                    <h2 class="page-name">🏴‍☠️🐎Clip My Pony Player🐎🏴‍☠️</h2>
-                    <h3 class="page-name"><span class="unicorn-rgb">🦄</span>Unicorn Edition<span
-                            class="unicorn-rgb">🦄</span></h3>
-                    <!-- Alert section -->
-                    <div class="alert alert-danger alert-dismissible fade show" id="alert-box" role="alert">
-                        <span id="alert-message">Please enter a valid M3U8 or CMH link.</span>
-                        <button type="button" class="close" data-dismiss="alert" aria-label="Close">
-                            <span aria-hidden="true">&times;</span>
+    <main class="home">
+        <div class="card-home">
+            <header class="brand">
+                <div class="crest" aria-hidden="true">
+                    <span>🏴‍☠️</span><span class="facing-right">🐎</span><span
+                        class="unicorn-rgb">🦄</span><span>🐎</span><span>🏴‍☠️</span>
+                </div>
+                <h1>Clip My Pony Player</h1>
+                <p>Unicorn Edition</p>
+            </header>
+
+            <div>
+                <div class="field">
+                    <input type="text" placeholder="Paste a clipmyhorse or m3u8 link" id="m3u8-placeholder"
+                        aria-label="Link to play" inputmode="url" enterkeyhint="go" autocapitalize="off"
+                        autocorrect="off" autocomplete="off" spellcheck="false">
+                    <button type="button" class="icon-btn" id="clear-btn" aria-label="Clear link">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+                    </button>
+                </div>
+
+                <div class="notice" id="alert-box" role="alert" hidden>
+                    <span id="alert-message"></span>
+                    <button type="button" class="icon-btn" id="alert-close" aria-label="Dismiss">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+                    </button>
+                </div>
+
+                <div class="actions">
+                    <button class="action" type="button" id="history-btn">🕘 History</button>
+                    <button class="action" type="button" id="paste-btn">📋 Paste</button>
+                    <button class="action" type="button" id="play-btn">▶&#xFE0E; Play</button>
+                </div>
+            </div>
+
+            <section id="recent" aria-labelledby="recent-title" hidden>
+                <h2 id="recent-title">Played last</h2>
+                <div id="recent-list"></div>
+            </section>
+
+            <!-- Deploy stamp: the CI workflow rewrites __BUILD__ with the short commit sha. Left as the
+                 literal placeholder when served locally, and hidden by main.js in that case. -->
+            <small id="build-stamp">__BUILD__</small>
+        </div>
+    </main>
+
+    <!-- Picker: event competitions, a competition's horse/rider list, or the history -->
+    <div class="modal" id="picker-modal" tabindex="-1" role="dialog" aria-labelledby="picker-title" aria-hidden="true">
+        <div class="modal-dialog" role="document">
+            <div class="modal-content">
+                <div class="picker-head">
+                    <div class="picker-bar">
+                        <button type="button" class="icon-btn" id="picker-back" aria-label="Back to the previous list" hidden>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+                        </button>
+                        <h2 id="picker-title">Pick</h2>
+                        <button type="button" class="icon-btn" id="picker-close" data-dismiss="modal" aria-label="Close">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                         </button>
                     </div>
-                    <div class="mx-auto" style="max-width: 500px;">
-                        <input type="text" class="form-control mb-2" placeholder="Paste the m3u8 link here"
-                            id="m3u8-placeholder">
-                        <div class="d-flex justify-content-center" id="action-buttons">
-                            <button class="btn btn-secondary flex-fill" type="button" id="history-btn"
-                                title="History with recent links">History</button>
-                            <button class="btn btn-info flex-fill" type="button" id="paste-btn"
-                                title="Paste URL in clipboard">Paste</button>
-                            <button class="btn btn-success flex-fill" type="button" id="play-btn" 
-                                title="Parse and Play">Play</button>
+                    <div class="picker-tools" id="picker-tools">
+                        <div class="field">
+                            <input type="search" id="picker-filter" placeholder="Filter" aria-label="Filter this list"
+                                enterkeyhint="done" autocapitalize="off" autocorrect="off" autocomplete="off"
+                                spellcheck="false">
+                            <button type="button" class="icon-btn" id="picker-filter-clear" aria-label="Clear filter">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+                            </button>
+                        </div>
+                        <div id="picker-chips"></div>
+                        <div class="picker-meta">
+                            <span id="picker-count" role="status"></span>
+                            <button type="button" id="picker-latest" hidden>Latest ↓</button>
                         </div>
                     </div>
                 </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Deploy stamp: the CI workflow rewrites __BUILD__ with the short commit sha. Left as the
-         literal placeholder when served locally, and hidden by main.js in that case. -->
-    <small class="text-muted" id="build-stamp">__BUILD__</small>
-
-    <!-- Picker: event competitions, or a competition's horse/rider list -->
-    <div class="modal fade" id="picker-modal" tabindex="-1" role="dialog" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="picker-title">Pick</h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-                        <span aria-hidden="true">&times;</span>
+                <div class="notice" id="picker-error" role="alert" hidden>
+                    <span id="picker-error-message"></span>
+                    <button type="button" class="icon-btn" id="picker-error-close" aria-label="Dismiss">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
                     </button>
                 </div>
-                <div class="modal-body">
-                    <input type="text" class="form-control mb-2" id="picker-filter" placeholder="Filter…">
-                    <div class="list-group" id="picker-list"></div>
-                </div>
+                <div id="picker-list"></div>
             </div>
         </div>
     </div>

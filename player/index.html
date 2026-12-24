@@ -3,7 +3,11 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#12141a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="robots" content="noindex, nofollow">
   <title>🦄 Unicorn Player 🦄</title>
 
@@ -17,20 +21,108 @@
     body,
     html {
       margin: 0;
+      background: #000;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      box-sizing: border-box;
+      overflow: hidden;
+    }
+
+    .player-bar {
+      flex: none;
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: max(6px, env(safe-area-inset-top)) 6px 9px;
+      background: var(--ink);
+    }
+
+    .player-bar::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: linear-gradient(90deg,
+          #ff2400, #e81d8c, #7b2ff7, #00c2ff, #00e0a8, #a8ff00, #ffb700, #ff2400);
+    }
+
+    .player-bar .icon-btn {
+      text-decoration: none;
+    }
+
+    /* Icons alone were ambiguous, so the action buttons carry a caption. */
+    .player-bar button.icon-btn {
+      flex-direction: column;
+      min-width: 56px;
+      font-size: 0.7rem;
+      line-height: 1.2;
+    }
+
+    .player-title {
+      flex: 1;
+      min-width: 0;
+      margin: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 0.95rem;
+      font-weight: 800;
+    }
+
+    /* On: movi-player is in use. */
+    #engine-btn[aria-pressed="true"] {
+      background: var(--gold);
+      color: var(--ink);
     }
 
     #player-container {
       position: relative;
-      width: 100%;
-      height: calc(100% - 60px);
-      /* Subtract the navbar height */
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
       background: #000;
     }
 
+    /* No double-tap zoom: a double tap seeks. */
+    #player-container video {
+      position: relative;
+      touch-action: manipulation;
+    }
+
     movi-player {
+      position: relative;
       display: block;
       width: 100%;
       height: 100%;
+    }
+
+    /* Sits under the player, which covers it as soon as it is mounted. */
+    #player-loading {
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      color: var(--muted);
+    }
+
+    #player-loading .unicorn-rgb {
+      font-size: 4rem;
+      line-height: 1;
     }
 
     /* YouTube-style double-tap-to-seek flash, over the tapped third of the plain player. */
@@ -43,9 +135,9 @@
       align-items: center;
       justify-content: center;
       font-size: 1.4em;
+      font-weight: 800;
       color: #fff;
       background: rgba(255, 255, 255, 0.15);
-      border-radius: 50%/8%;
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.2s;
@@ -58,12 +150,15 @@
 
     .seek-flash-back {
       left: 0;
+      border-radius: 0 50% 50% 0 / 0 30% 30% 0;
     }
 
     .seek-flash-fwd {
       right: 0;
+      border-radius: 50% 0 0 50% / 30% 0 0 30%;
     }
 
+    /* Tap to dismiss. */
     #player-error {
       display: none;
       position: absolute;
@@ -71,38 +166,89 @@
       right: 8px;
       top: 8px;
       z-index: 10;
-      padding: 8px 12px;
-      border-radius: 6px;
-      background: rgba(180, 30, 30, 0.9);
+      max-width: 460px;
+      margin: 0 auto;
+      padding: 14px 16px;
+      border: 0;
+      border-radius: 14px;
+      background: #5c1a26;
       color: #fff;
-      pointer-events: none;
+      font-size: 0.95rem;
+      line-height: 1.35;
+      text-align: left;
+    }
+
+    #player-error.is-info {
+      background: var(--raised);
+    }
+
+    /* Phone held sideways: phones are wider than 16:9, so the bar moves to the side, into space
+       the video leaves empty, and the video gets the full height. */
+    @media (orientation: landscape) and (max-height: 500px) {
+      body {
+        flex-direction: row;
+        padding-bottom: 0;
+      }
+
+      .player-bar {
+        flex-direction: column;
+        padding: 6px 9px max(6px, env(safe-area-inset-bottom)) 6px;
+      }
+
+      .player-bar::after {
+        top: 0;
+        left: auto;
+        width: 3px;
+        height: auto;
+        background: linear-gradient(180deg,
+            #ff2400, #e81d8c, #7b2ff7, #00c2ff, #00e0a8, #a8ff00, #ffb700, #ff2400);
+      }
+
+      .player-title {
+        width: 44px;
+        text-align: center;
+      }
+
+      .player-title .words {
+        display: none;
+      }
     }
   </style>
 </head>
 
 <body>
 
-  <!-- Navbar -->
-  <nav class="navbar navbar-dark position-relative">
-    <!-- Home button on the left; player.ts appends ?u=<source url> so it reopens the picker -->
-    <a href="../" class="btn btn-outline-light" id="home-btn">⬅️</a>
+  <nav class="player-bar" aria-label="Player">
+    <!-- player.ts appends ?u=<source url> so home reopens the picker -->
+    <a href="../" class="icon-btn" id="home-btn" aria-label="Back to the list">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+    </a>
 
-    <!-- Absolutely centered so side buttons' widths don't skew it -->
-    <span class="navbar-brand mb-0 h1 center-abs"><span class="unicorn-rgb">🦄</span> Unicorn Player <span
-        class="unicorn-rgb">🦄</span></span>
+    <h1 class="player-title"><span class="unicorn-rgb" aria-hidden="true">🦄</span><span class="words"> Unicorn
+        Player</span></h1>
 
-    <!-- Right-side buttons -->
-    <div class="ml-auto d-flex align-items-center">
-      <button class="btn btn-outline-light mr-2" id="engine-btn">🎞️</button>
-      <button class="btn btn-outline-light" id="original-btn" style="display:none;">🌐</button>
-      <button class="btn btn-outline-light ml-2" id="share-btn">🔗</button>
-    </div>
+    <button type="button" class="icon-btn" id="engine-btn" aria-label="Use movi-player" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M8 5v14M16 5v14M3 12h18" /></svg>
+      <span>Movi</span>
+    </button>
+    <button type="button" class="icon-btn" id="original-btn" style="display:none;" aria-label="Open original page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+      <span>Website</span>
+    </button>
+    <button type="button" class="icon-btn" id="share-btn" aria-label="Share link at this moment">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7" /></svg>
+      <span>Share</span>
+    </button>
   </nav>
 
-  <!-- <movi-player> is created and mounted here by player.ts (after the engine has registered it) -->
-  <div id="player-container">
-    <div id="player-error"></div>
-  </div>
+  <!-- The player is created and mounted here by player.ts -->
+  <main id="player-container">
+    <div id="player-loading" role="status">
+      <span class="unicorn-rgb" aria-hidden="true">🦄</span>
+      <span>Saddling up…</span>
+    </div>
+    <button type="button" id="player-error" role="alert"></button>
+  </main>
 
   <script type="module" src="player.js"></script>
 </body>

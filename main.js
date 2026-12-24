@@ -73,7 +73,29 @@ function parseCMPonyUrl(url) {
     return result;
 }
 
+// Bumped whenever a load starts, ends or is cancelled. Work that began under an older number
+// must not touch the screen any more: tapping a second competition while the first is still
+// loading would otherwise let the slower one win.
+var loadRun = 0;
+
+// Settles like `promise`, or never when that load has been superseded meanwhile, which stops
+// the function awaiting it.
+function whileCurrent(promise) {
+    var run = loadRun;
+    return promise.then(function (value) {
+        return run === loadRun ? value : new Promise(function () { /* superseded */ });
+    });
+}
+
 async function doFetchWithCors(url, silent) {
+    const data = await whileCurrent(fetchJsonWithCors(url));
+    if (!data && !silent) {
+        displayError('Could not load playlist metadata. Check your connection or try again.');
+    }
+    return data;
+}
+
+async function fetchJsonWithCors(url) {
     try {
         return await fetch(`https://allorigins.thedg.xyz/get?url=${encodeURIComponent(url)}`)
             .then(response => {
@@ -86,14 +108,19 @@ async function doFetchWithCors(url, silent) {
             );
     } catch (error) {
         console.error("doFetchWithCors", error);
-        if (!silent) {
-            displayError('Could not load playlist metadata. Check your connection or try again.');
-        }
     }
 }
 
 // Fetches a page's raw HTML through the CORS proxy without assuming it's JSON (unlike doFetchWithCors).
 async function doFetchRawWithCors(url, silent) {
+    const html = await whileCurrent(fetchRawWithCors(url));
+    if (html === null && !silent) {
+        displayError('Could not load the event page. Check your connection or try again.');
+    }
+    return html;
+}
+
+async function fetchRawWithCors(url) {
     try {
         const response = await fetch(`https://allorigins.thedg.xyz/get?url=${encodeURIComponent(url)}`);
         if (!response.ok) {
@@ -103,9 +130,6 @@ async function doFetchRawWithCors(url, silent) {
         return data.contents;
     } catch (error) {
         console.error("doFetchRawWithCors", error);
-        if (!silent) {
-            displayError('Could not load the event page. Check your connection or try again.');
-        }
         return null;
     }
 }
@@ -383,86 +407,340 @@ async function handlePlayerRedirect(parsedUrl, response, originalUrl) {
 
 var formatClock = CMP.formatClock;
 
-function resetPlayButtons() {
-    $('#play-btn').prop('disabled', false);
+// ---- loading and cancelling ----------------------------------------------------------------
+
+function pickerIsOpen() {
+    return $('#picker-modal').hasClass('show');
 }
 
-// opts.onRemove, when given, adds a ✕ on every row that removes it in place (used by the
-// history picker) instead of closing the modal.
-function showPicker(title, rows, onPick, opts) {
-    var onRemove = (opts && opts.onRemove) || null;
-    var $list = $('#picker-list').empty();
-    $('#picker-title').text(title);
-
-    rows.forEach(function (row) {
-        // A div rather than a button: rows may contain their own ✕ button, and nesting
-        // buttons is invalid HTML.
-        var $row = $('<div class="list-group-item list-group-item-action picker-row" role="button" tabindex="0">');
-        $row.attr('data-search', ((row.main || '') + ' ' + (row.sub || '')).toLowerCase());
-
-        var $top = $('<div class="d-flex justify-content-between align-items-center">');
-        $top.append($('<span>').text(row.main));
-        var $right = $('<span class="d-flex align-items-center ml-2 text-nowrap">');
-        if (row.right) {
-            $right.append($('<small class="text-muted">').text(row.right));
+// From the picker, the tapped row stays lit while the list waits; from the home card, the Play
+// button shows it.
+function beginLoading($row) {
+    loadRun++;
+    hideErrors();
+    if (pickerIsOpen()) {
+        $('#picker-modal').addClass('is-busy');
+        $('#picker-list').attr('aria-busy', 'true').find('.is-picked').removeClass('is-picked');
+        if ($row) {
+            $row.addClass('is-picked').find('.picker-hit')
+                .append('<span class="spinner" role="status" aria-label="Loading"></span>');
         }
-        // row.detail: function returning the content of an inline details block, toggled
-        // by an ℹ button on the row (built on first open).
+    } else {
+        $('#play-btn').prop('disabled', true).html('<span class="spinner" aria-hidden="true"></span> Loading…');
+    }
+}
+
+function endLoading() {
+    loadRun++;
+    $('#play-btn').prop('disabled', false).text('▶\uFE0E Play');
+    $('#picker-modal').removeClass('is-busy');
+    $('#picker-list').removeAttr('aria-busy').find('.picker-hit .spinner').remove();
+}
+
+function hideErrors() {
+    $('#alert-box, #picker-error').prop('hidden', true);
+}
+
+// ---- rows ----------------------------------------------------------------------------------
+
+// One tappable row: { main, sub, right, number (start number plate), icon, kind }.
+// row.detail: function returning the content of an inline details block, toggled by an ℹ
+// button on the row (built on first open). onRemove adds a ✕ button.
+function buildRow(row, onTap, onRemove) {
+    var $row = $('<div class="picker-row">');
+    var hero = row.kind === 'live' || row.kind === 'start';
+    $row.attr({ 'data-day': row.day || null, 'data-height': row.height || null });
+    $row.toggleClass('row-hero', hero).toggleClass('row-link', row.kind === 'history');
+    $row.attr('data-search', [row.number ? '#' + row.number : '', row.main, row.sub, row.url]
+        .filter(Boolean).join(' ').toLowerCase());
+
+    // The buttons are siblings, not nested: a button inside a button is invalid HTML.
+    var $hit = $('<button type="button" class="picker-hit">');
+    if (row.kind === 'live') {
+        $hit.append('<span class="live-dot" aria-hidden="true"></span>');
+    } else if (row.kind === 'start') {
+        $hit.append('<span class="play-mark" aria-hidden="true">▶&#xFE0E;</span>');
+    } else if (row.number) {
+        $hit.append($('<span class="plate">').text(row.number));
+    } else if (row.icon) {
+        $hit.append($('<span class="row-icon" aria-hidden="true">').text(row.icon));
+    }
+    var $text = $('<span class="row-text">').append($('<span class="row-main">').text(row.main));
+    if (row.sub) {
+        var $sub = $('<span class="row-sub">').text(row.sub);
+        if (row.flag) {
+            $sub.prepend($('<img class="flag" alt="" loading="lazy">').attr('src', row.flag));
+        }
+        $text.append($sub);
+    }
+    $hit.append($text);
+    if (row.right) {
+        $hit.append($('<span class="row-right">').text(row.right));
+    }
+    $hit.on('click', function () { onTap(row, $row); });
+    $row.append($hit);
+
+    if (typeof row.detail === 'function') {
         var $detail = null;
-        if (typeof row.detail === 'function') {
-            $right.append($('<button type="button" class="btn btn-sm btn-outline-secondary ml-2 picker-info" aria-label="Details" title="Details">')
-                .text('ℹ')
-                .on('click', function (e) {
-                    e.stopPropagation();
-                    if (!$detail) {
-                        $detail = $('<div class="picker-detail mt-2 pt-2 border-top">')
-                            .append(row.detail())
-                            .on('click keydown', function (ev) { ev.stopPropagation(); });
-                        $row.append($detail);
-                    } else {
-                        $detail.toggle();
-                    }
-                }));
-        }
-        if (onRemove) {
-            $right.append($('<button type="button" class="close ml-2 picker-remove" aria-label="Remove">')
-                .append($('<span aria-hidden="true">').text('×'))
-                .on('click', function (e) {
-                    e.stopPropagation();
-                    $row.remove();
-                    onRemove(row);
-                }));
-        }
-        $top.append($right);
-        $row.append($top);
-        if (row.sub) {
-            $row.append($('<small class="text-muted d-block text-truncate">').text(row.sub));
-        }
-        $row.on('click', function () {
-            $('#picker-modal').modal('hide');
-            onPick(row);
-        });
-        $row.on('keydown', function (e) {
-            if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                $row.trigger('click');
-            }
-        });
-        $list.append($row);
-    });
+        $row.append($('<button type="button" class="icon-btn picker-info" aria-expanded="false">')
+            .attr('aria-label', 'Details of ' + row.main)
+            .append('<span aria-hidden="true">i</span>')
+            .on('click', function () {
+                if (!$detail) {
+                    $detail = $('<div class="picker-detail">').append(row.detail()).appendTo($row);
+                } else {
+                    $detail.prop('hidden', !$detail.prop('hidden'));
+                }
+                var open = !$detail.prop('hidden');
+                this.setAttribute('aria-expanded', String(open));
+                if (open) {
+                    // Opened near the bottom of the screen: bring it into view.
+                    $detail[0].scrollIntoView({ block: 'nearest' });
+                }
+            }));
+    }
+    if (onRemove) {
+        $row.append($('<button type="button" class="icon-btn picker-remove">')
+            .attr('aria-label', 'Remove ' + row.main)
+            .append('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>')
+            .on('click', function () { onRemove(row, $row); }));
+    }
+    return $row;
+}
 
-    var $filter = $('#picker-filter').val('');
-    $filter.off('input').on('input', function () {
-        var q = this.value.toLowerCase().trim();
-        $list.children('.picker-row').each(function () {
-            var hay = this.getAttribute('data-search') || '';
-            this.style.display = (!q || hay.indexOf(q) !== -1) ? '' : 'none';
-        });
-    });
+function buildEmpty(icon, title, text) {
+    return $('<div class="picker-empty">')
+        .append($('<span class="big" aria-hidden="true">').text(icon))
+        .append($('<b>').text(title))
+        .append($('<span>').text(text));
+}
 
-    // The picker replaces navigation, so the Play buttons must not stay stuck disabled.
-    resetPlayButtons();
+// ---- the picker ----------------------------------------------------------------------------
+// Lists opened from other lists stack up (history > competitions > riders). Each one is also a
+// browser history entry, so the phone's Back button or swipe returns to the previous list and
+// then closes the picker, instead of leaving the site.
+
+var pickerViews = [];
+// Below this the whole list is on screen anyway.
+var FILTER_MIN_ROWS = 8;
+
+function pickerLevel() {
+    return (window.history.state && window.history.state.picker) || 0;
+}
+
+// Values for one chip group, in order; empty when there is nothing to choose between.
+function chipValues(rows, key, orderKey) {
+    var order = {};
+    rows.forEach(function (r) {
+        if (r[key] && !(r[key] in order)) {
+            order[r[key]] = orderKey ? r[orderKey] : parseFloat(r[key]);
+        }
+    });
+    var values = Object.keys(order).sort(function (a, b) { return order[a] - order[b]; });
+    return values.length > 1 ? values : [];
+}
+
+// One row of toggle chips per group; tapping the active chip clears it.
+function renderChips(view) {
+    var $chips = $('#picker-chips').empty();
+    ['day', 'height'].forEach(function (key) {
+        if (!view.chips[key].length) {
+            return;
+        }
+        var $group = $('<div class="chip-row" role="group">').attr('aria-label', 'Filter by ' + key);
+        view.chips[key].forEach(function (value) {
+            $('<button type="button" class="chip">')
+                .text(value)
+                .attr('aria-pressed', String(view.picked[key] === value))
+                .on('click', function () {
+                    view.picked[key] = view.picked[key] === value ? '' : value;
+                    $group.children().attr('aria-pressed', 'false');
+                    this.setAttribute('aria-pressed', String(view.picked[key] === value));
+                    applyFilter();
+                    $('#picker-list').scrollTop(0);
+                })
+                .appendTo($group);
+        });
+        $chips.append($group);
+    });
+}
+
+// opts.unit: what the rows are, for the count ("rider" -> "43 riders").
+// opts.onRemove: adds a ✕ on every row that removes it in place (used by the history picker).
+// opts.empty: element shown when there are no rows (left).
+function showPicker(title, rows, onPick, opts) {
+    opts = opts || {};
+    endLoading();
+    hideErrors();
+
+    var $body = $('<div>');
+    var $links = $('<div class="picker-links">');
+    var $rows = $('<div>');
+    function pick(row, $row) {
+        beginLoading($row);
+        onPick(row);
+    }
+    var remove = opts.onRemove && function (row, $row) {
+        $row.remove();
+        opts.onRemove(row);
+        applyFilter();
+    };
+    rows.forEach(function (row) {
+        if (row.kind === 'link') {
+            $links.append($('<a target="_blank" rel="noopener">')
+                .attr({ href: row.url, 'data-search': (row.main + ' ' + row.url).toLowerCase() })
+                .text(row.main));
+        } else if (row.kind === 'live' || row.kind === 'start') {
+            $body.append(buildRow(row, pick));
+        } else {
+            $rows.append(buildRow(row, pick, remove));
+        }
+    });
+    if (/^https?:\/\//i.test(opts.poster || '')) {
+        $body.prepend($('<img class="poster" alt="">').attr('src', opts.poster)
+            .on('error', function () { $(this).remove(); }));
+    }
+    if ($links.children().length) {
+        $body.append($links);
+    }
+    $body.append($rows);
+
+    if (!pickerIsOpen()) {
+        pickerViews = [];
+    } else if (pickerViews.length) {
+        pickerViews[pickerViews.length - 1].scroll = $('#picker-list').scrollTop();
+    }
+    var chips = { day: chipValues(rows, 'day', 'dayOrder'), height: chipValues(rows, 'height') };
+    pickerViews.push({
+        chips: chips,
+        picked: { day: '', height: '' },
+        title: title,
+        $body: $body,
+        $rows: $rows,
+        unit: opts.unit || 'item',
+        empty: opts.empty,
+        filterable: rows.length >= FILTER_MIN_ROWS || chips.day.length > 0 || chips.height.length > 0,
+        timed: rows.some(function (r) { return r.timestamp; }),
+        query: '',
+        scroll: 0
+    });
+    window.history.pushState({ picker: pickerViews.length }, '');
     $('#picker-modal').modal('show');
+    renderPicker();
+}
+
+function renderPicker() {
+    var view = pickerViews[pickerViews.length - 1];
+    $('#picker-title').text(view.title);
+    $('#picker-back').prop('hidden', pickerViews.length < 2);
+    $('#picker-tools').prop('hidden', !view.filterable);
+    $('#picker-latest').prop('hidden', !view.timed);
+    $('#picker-filter').val(view.query);
+    renderChips(view);
+    // detach, not empty: a list underneath must keep its handlers for when it comes back.
+    $('#picker-list').children().detach();
+    $('#picker-list').append(view.$body);
+    applyFilter();
+    $('#picker-list').scrollTop(view.scroll);
+}
+
+function applyFilter() {
+    var view = pickerViews[pickerViews.length - 1];
+    if (!view) {
+        return;
+    }
+    var q = view.query.toLowerCase().trim();
+    view.$body.find('[data-search]').each(function () {
+        this.hidden = !!q && this.getAttribute('data-search').indexOf(q) === -1;
+    });
+
+    var picked = view.picked;
+    view.$rows.children().each(function () {
+        if ((picked.day && this.getAttribute('data-day') !== picked.day) ||
+            (picked.height && this.getAttribute('data-height') !== picked.height)) {
+            this.hidden = true;
+        }
+    });
+    var filtered = !!(q || picked.day || picked.height);
+
+    var total = view.$rows.children().length;
+    var shown = view.$rows.children().not('[hidden]').length;
+    $('#picker-count').text((filtered ? shown + ' of ' : '') + total + ' ' + view.unit + (total === 1 ? '' : 's'));
+
+    view.$body.children('.picker-empty').remove();
+    if (!total && view.empty) {
+        view.$body.append(view.empty);
+    } else if (filtered && !shown) {
+        view.$body.append(buildEmpty('🏴‍☠️', 'No ' + view.unit + ' found',
+            q ? 'Nothing here matches “' + view.query.trim() + '”.' : 'Nothing matches these filters.'));
+    }
+}
+
+function wirePicker() {
+    var list = document.getElementById('picker-list');
+    var filter = document.getElementById('picker-filter');
+
+    filter.addEventListener('input', function () {
+        pickerViews[pickerViews.length - 1].query = filter.value;
+        applyFilter();
+        list.scrollTop = 0;
+    });
+    filter.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            filter.blur();
+        }
+    });
+    $('#picker-filter-clear').on('click', function () {
+        filter.value = '';
+        filter.dispatchEvent(new Event('input'));
+        filter.focus();
+    });
+    // Scrolling the results puts the keyboard away.
+    list.addEventListener('touchmove', function () { filter.blur(); }, { passive: true });
+
+    $('#picker-latest').on('click', function () { list.scrollTop = list.scrollHeight; });
+    $('#picker-back').on('click', function () { window.history.back(); });
+    $('#picker-error-close').on('click', hideErrors);
+
+    window.addEventListener('popstate', function () {
+        if (!pickerIsOpen()) {
+            return;
+        }
+        endLoading();
+        hideErrors();
+        var level = pickerLevel();
+        if (!level) {
+            $('#picker-modal').modal('hide');
+        } else if (level < pickerViews.length) {
+            pickerViews.length = level;
+            renderPicker();
+        }
+    });
+    // Closed with ✕, Escape or a tap outside: drop the lists' browser history entries too.
+    $('#picker-modal').on('hidden.bs.modal', function () {
+        endLoading();
+        if (pickerLevel()) {
+            window.history.go(-pickerLevel());
+        }
+    });
+
+    // The on-screen keyboard covers fixed elements instead of resizing them, so while it is open
+    // the picker is fitted to the part of the screen that is left (see --vv-* in index.html).
+    var vv = window.visualViewport;
+    if (vv) {
+        var fit = function () {
+            var root = document.documentElement.style;
+            if (vv.scale < 1.05 && window.innerHeight - vv.height > 120) {
+                root.setProperty('--vv-height', vv.height + 'px');
+                root.setProperty('--vv-top', vv.offsetTop + 'px');
+            } else {
+                root.removeProperty('--vv-height');
+                root.removeProperty('--vv-top');
+            }
+        };
+        vv.addEventListener('resize', fit);
+        vv.addEventListener('scroll', fit);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -496,38 +774,67 @@ function rememberUrl(url) {
     if (!url) {
         return;
     }
-    var entries = loadHistory().filter(function (e) { return e.url !== url; });
-    entries.unshift({ url: url, ts: Date.now() });
+    var all = loadHistory();
+    var known = all.find(function (e) { return e.url === url; });
+    var entries = all.filter(function (e) { return e.url !== url; });
+    entries.unshift({ url: url, ts: Date.now(), title: known && known.title });
     saveHistory(entries);
+}
+
+// Once a competition's real name is known, the history shows that instead of its id.
+function nameUrl(url, title) {
+    var entries = loadHistory();
+    var entry = entries.find(function (e) { return e.url === url; });
+    if (entry && title) {
+        entry.title = String(title);
+        saveHistory(entries);
+        renderRecent();
+    }
 }
 
 function forgetUrl(url) {
     saveHistory(loadHistory().filter(function (e) { return e.url !== url; }));
 }
 
-var HISTORY_KIND = { A: 'Competition', B: 'Horse', C: 'Live', D: 'Event' };
+var HISTORY_KIND = {
+    A: { name: 'Competition', icon: '🏆' },
+    B: { name: 'Horse', icon: '🐴' },
+    C: { name: 'Live', icon: '🔴' },
+    D: { name: 'Event', icon: '🏟️' }
+};
 
-// Turns ".../events/19807/csi-3-vilamoura" into "Event · csi 3 vilamoura", falling back to
-// the bare URL for anything unrecognised (direct m3u8 links included).
-function historyLabel(url) {
+// The row for a history entry: its remembered title, else the words in the link
+// (".../events/19807/csi-3-vilamoura" -> "csi 3 vilamoura"), else its kind and id.
+function historyRow(entry) {
+    var url = entry.url;
     var parsed = parseCMPonyUrl(url);
-    var kind = parsed ? HISTORY_KIND[parsed.type] : null;
-    var slug = '';
+    var kind = parsed ? HISTORY_KIND[parsed.type] : { name: 'Direct stream', icon: '🎞️' };
+    var words = '';
     try {
-        var segments = new URL(url).pathname.split('/').filter(Boolean);
+        // A horse link holds only a random id, no words.
+        var segments = parsed && parsed.type === 'B' ? [] : new URL(url).pathname.split('/').filter(Boolean);
         for (var i = segments.length - 1; i >= 0; i--) {
+            // The last id ends the search: what comes before it ("competition", "ondemand") is
+            // the site's own path, not a name.
+            if (parsed && /^\d+$/.test(segments[i])) {
+                break;
+            }
             if (/[a-z]/i.test(segments[i]) && segments[i].indexOf('.') === -1) {
-                slug = decodeURIComponent(segments[i]).replace(/[-_]+/g, ' ');
+                words = decodeURIComponent(segments[i]).replace(/[-_]+/g, ' ');
                 break;
             }
         }
     } catch (e) {
-        /* not a parseable URL; fall through to the raw string */
+        /* not a parseable URL; fall through */
     }
-    if (kind && slug) {
-        return kind + ' · ' + slug;
-    }
-    return kind || slug || url;
+    var id = parsed && (parsed.videoNum || parsed.event_channel_id || parsed.eventId);
+    return {
+        kind: 'history',
+        icon: kind.icon,
+        main: entry.title || words || (id ? kind.name + ' ' + id : url),
+        sub: kind.name + ' · ' + timeAgo(entry.ts),
+        url: url
+    };
 }
 
 function timeAgo(ts) {
@@ -546,27 +853,45 @@ function timeAgo(ts) {
     return days < 30 ? days + 'd ago' : new Date(ts).toLocaleDateString();
 }
 
+// Puts the link in the box and at the top of the history.
+function useLink(url) {
+    document.getElementById('m3u8-placeholder').value = url;
+    localStorage.setItem('m3u8-link', url);
+    rememberUrl(url);
+    renderRecent();
+}
+
+// Opens a link from the home card.
+function openLink(url) {
+    url = url.trim();
+    useLink(url);
+    beginLoading();
+    browseAndPlay(url);
+}
+
 function showHistoryPicker() {
-    var entries = loadHistory();
-    if (!entries.length) {
-        displayError('No history yet — play a link first.');
-        return;
-    }
-
-    var rows = entries.map(function (e) {
-        return { main: historyLabel(e.url), sub: e.url, right: timeAgo(e.ts), url: e.url };
-    });
-
-    showPicker('Recent links', rows, function (row) {
-        $('#m3u8-placeholder')[0].value = row.url;
-        localStorage.setItem('m3u8-link', row.url);
-        rememberUrl(row.url);
+    showPicker('History', loadHistory().map(historyRow), function (row) {
+        useLink(row.url);
         browseAndPlay(row.url);
     }, {
+        unit: 'link',
+        empty: buildEmpty('🏴‍☠️', 'No treasure yet', 'Links you play are kept here.'),
         onRemove: function (row) {
             forgetUrl(row.url);
+            renderRecent();
         }
     });
+}
+
+// The last few links on the home card, one tap away.
+var RECENT_ROWS = 3;
+
+function renderRecent() {
+    var rows = loadHistory().slice(0, RECENT_ROWS).map(historyRow);
+    $('#recent').prop('hidden', !rows.length);
+    $('#recent-list').empty().append(rows.map(function (row) {
+        return buildRow(row, function () { openLink(row.url); });
+    }));
 }
 
 // Each subpart is a separate video with its own m3u8 and its own videodata list, so a
@@ -605,9 +930,11 @@ async function buildCompetitorRows(response) {
             var rider = (e.rider && e.rider.name) || 'Unknown rider';
             var partLabel = sp.subpart_title || ('Part ' + (idx + 1));
             rows.push({
-                main: (e.headnumber ? '#' + e.headnumber + '  ' : '') + horse,
+                number: e.headnumber,
+                main: horse,
                 sub: rider + (multipart ? '  •  ' + partLabel : ''),
                 right: formatClock(sec),
+                flag: e.rider && e.rider.nation && e.rider.nation.flag_image,
                 playlistfile: stream.playlistfile,
                 seconds: sec
             });
@@ -656,6 +983,34 @@ function arraysFromNextData(text, key) {
     return found;
 }
 
+// "Thu, 24 Dec, 14:30", in the phone's own language and order.
+function formatStart(date) {
+    return new Date(date).toLocaleString([], {
+        weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+    });
+}
+
+// Competition id -> the organiser's start list / results page, as read from event pages.
+var resultsUrls = {};
+
+function resultsRow(url) {
+    return /^https?:\/\//i.test(url || '') ? [{ kind: 'link', main: 'Start list & results ↗', url: url }] : [];
+}
+
+// A competition link opened directly has not been through its event page: read it from its own.
+async function resultsUrlFor(partId, pageUrl) {
+    if (!(partId in resultsUrls)) {
+        var html = await doFetchRawWithCors(pageUrl, true);
+        parseEventPage(html);
+        // Competition pages are still the old server-rendered ones: the link is a plain anchor.
+        var anchor = /class="video-links">\s*<a href="([^"]+)"/.exec(html || '');
+        if (!(partId in resultsUrls) && anchor) {
+            resultsUrls[partId] = anchor[1];
+        }
+    }
+    return resultsUrls[partId];
+}
+
 // Event pages carry "competitions" (sport events) or "episodes" (series). Returns the live
 // arenas, the recordings, and the raw competitions. streamId is the /live/<id> id.
 function parseEventPage(html) {
@@ -671,20 +1026,28 @@ function parseEventPage(html) {
             return;
         }
         seen[item.partId] = true;
+        var start = item.startDate ? new Date(item.startDate) : null;
+        // The fence height is only written inside the title ("... 1,25m - 2.400€ ...").
+        var height = /(\d[.,]\d{1,2}) ?m\b/i.exec(item.title || '');
         recordings.push({
+            day: start ? start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) : '',
+            dayOrder: start ? start.getTime() : 0,
+            height: height ? Number(height[1].replace(',', '.')).toFixed(2) + ' m' : '',
             main: item.title || ('Competition ' + item.partId),
-            sub: item.channelName || '',
-            right: item.startDate ? new Date(item.startDate).toLocaleString() : '',
+            sub: [item.startDate ? formatStart(item.startDate) : '', item.channelName].filter(Boolean).join('  •  '),
             streamId: item.streamId,
             url: url
         });
     }
 
     competitions.forEach(function (c) {
+        if (c.resultsUrl) {
+            resultsUrls[c.partId] = c.resultsUrl;
+        }
         if (c.isLive && c.streamId) {
             if (!live.some(function (l) { return l.channelId === String(c.streamId); })) {
                 live.push({
-                    main: '🔴  Watch live',
+                    main: 'Watch live',
                     sub: [c.title, c.channelName].filter(Boolean).join('  •  ') || 'Live arena stream',
                     kind: 'live',
                     channelId: String(c.streamId)
@@ -721,13 +1084,15 @@ async function playlistResponds(playlistUrl) {
 // live stream's current subpart, with a details view per horse/rider.
 // ---------------------------------------------------------------------------
 
-function addDetailLine($box, label, value) {
-    if (value == null || String(value).trim() === '') {
-        return;
-    }
-    $box.append($('<div>')
-        .append($('<span class="text-muted">').text(label + ': '))
-        .append(document.createTextNode(String(value))));
+// A heading and its label/value pairs, leaving out the empty ones.
+function buildDetailSection(title, pairs) {
+    var $dl = $('<dl>');
+    pairs.forEach(function (pair) {
+        if (pair[1] != null && String(pair[1]).trim() !== '') {
+            $dl.append($('<dt>').text(pair[0])).append($('<dd>').text(String(pair[1])));
+        }
+    });
+    return $dl.children().length ? $('<h3>').text(title).add($dl) : $();
 }
 
 // Three generations: sire/dam, their parents, and theirs. Names come from the API, so
@@ -743,20 +1108,22 @@ function buildPedigreeTable(pedigree) {
     var nameOf = function (key) {
         return (pedigree[key] && pedigree[key].name) || '—';
     };
-    var $table = $('<table class="table table-sm table-bordered mb-0 small">');
+    var $table = $('<table class="pedigree">');
     PEDIGREE_LINES.forEach(function (line) {
         var parentKey = line[0];
         var grands = line[1];
         var first = true;
         grands.forEach(function (g) {
             g[1].forEach(function (greatKey, i) {
-                var $tr = $('<tr>');
+                var $tr = $('<tr>').addClass('line-' + parentKey);
                 if (first) {
-                    $tr.append($('<td rowspan="4" class="align-middle font-weight-bold">').text(nameOf(parentKey)));
+                    $tr.append($('<td rowspan="4" class="parent">')
+                        .append($('<small>').text(parentKey === 'father' ? 'Sire' : 'Dam'))
+                        .append(document.createTextNode(nameOf(parentKey))));
                     first = false;
                 }
                 if (i === 0) {
-                    $tr.append($('<td rowspan="2" class="align-middle">').text(nameOf(g[0])));
+                    $tr.append($('<td rowspan="2">').text(nameOf(g[0])));
                 }
                 $tr.append($('<td>').text(nameOf(greatKey)));
                 $table.append($tr);
@@ -769,27 +1136,24 @@ function buildPedigreeTable(pedigree) {
 function buildCompetitorDetail(entry) {
     var horse = entry.horse || {};
     var rider = entry.rider || {};
-    var $box = $('<div class="small">');
-
-    $box.append($('<div class="font-weight-bold">').text('Horse'));
-    addDetailLine($box, 'Name', horse.name && (horse.name.sport || horse.name.breed));
-    addDetailLine($box, 'Breed', horse.breed && horse.breed.name);
-    addDetailLine($box, 'Colour', horse.color);
-    addDetailLine($box, 'Gender', horse.gender && horse.gender.value);
-    addDetailLine($box, 'Born', horse.birth_date && horse.birth_date.year);
-    addDetailLine($box, 'FEI id', horse.fei_id);
-    addDetailLine($box, 'Passport / UELN', horse.iso_code);
-    addDetailLine($box, 'Breeder', horse.breeder && horse.breeder.name);
+    var $box = $('<div>').append(buildDetailSection('Horse', [
+        ['Name', horse.name && (horse.name.sport || horse.name.breed)],
+        ['Breed', horse.breed && horse.breed.name],
+        ['Colour', horse.color],
+        ['Gender', horse.gender && horse.gender.value],
+        ['Born', horse.birth_date && horse.birth_date.year],
+        ['FEI id', horse.fei_id],
+        ['Passport / UELN', horse.iso_code],
+        ['Breeder', horse.breeder && horse.breeder.name]
+    ]));
     if (horse.pedigree) {
-        $box.append($('<div class="text-muted mt-1">').text('Pedigree'));
-        $box.append(buildPedigreeTable(horse.pedigree));
+        $box.append($('<h3>').text('Pedigree'), buildPedigreeTable(horse.pedigree));
     }
-
-    $box.append($('<div class="font-weight-bold mt-2">').text('Rider'));
-    addDetailLine($box, 'Name', rider.name);
-    addDetailLine($box, 'Club', rider.club);
-    addDetailLine($box, 'Nation', rider.nation && rider.nation.iso_code);
-    return $box;
+    return $box.append(buildDetailSection('Rider', [
+        ['Name', rider.name],
+        ['Club', rider.club],
+        ['Nation', rider.nation && rider.nation.iso_code]
+    ]));
 }
 
 // ---- live socket (wss://websocket.cmh.tv/) --------------------------------------------------
@@ -873,25 +1237,24 @@ function pedigreeFromChapterHorse(h) {
 
 function buildChapterDetail(ch) {
     var horse = ch.horse || {};
-    var $box = $('<div class="small">');
-    $box.append($('<div class="font-weight-bold">').text('Horse'));
-    addDetailLine($box, 'Name', horse.sport_name || horse.breed_name);
-    addDetailLine($box, 'Breed', horse.breed_en || horse.breed_name);
-    addDetailLine($box, 'Colour', horse.color_en);
-    addDetailLine($box, 'Gender', horse.gender_en);
-    addDetailLine($box, 'Born', horse.born);
-    addDetailLine($box, 'FEI id', horse.fei_id);
-    addDetailLine($box, 'Passport / UELN', horse.iso);
-    addDetailLine($box, 'Breeder', horse.breeder);
+    var $box = $('<div>').append(buildDetailSection('Horse', [
+        ['Name', horse.sport_name || horse.breed_name],
+        ['Breed', horse.breed_en || horse.breed_name],
+        ['Colour', horse.color_en],
+        ['Gender', horse.gender_en],
+        ['Born', horse.born],
+        ['FEI id', horse.fei_id],
+        ['Passport / UELN', horse.iso],
+        ['Breeder', horse.breeder]
+    ]));
     if (['v', 'm', 'vv', 'vm', 'mv', 'mm', 'mmv', 'mmm'].some(function (k) { return horse[k]; })) {
-        $box.append($('<div class="text-muted mt-1">').text('Pedigree'));
-        $box.append(buildPedigreeTable(pedigreeFromChapterHorse(horse)));
+        $box.append($('<h3>').text('Pedigree'), buildPedigreeTable(pedigreeFromChapterHorse(horse)));
     }
-    $box.append($('<div class="font-weight-bold mt-2">').text('Rider'));
-    addDetailLine($box, 'Name', ch.rider);
-    addDetailLine($box, 'Club', ch.club);
-    addDetailLine($box, 'Nation', ch.nation_title_en || ch.nation);
-    return $box;
+    return $box.append(buildDetailSection('Rider', [
+        ['Name', ch.rider],
+        ['Club', ch.club],
+        ['Nation', ch.nation_title_en || ch.nation]
+    ]));
 }
 
 function buildLiveRowsFromHistory(history) {
@@ -905,8 +1268,10 @@ function buildLiveRowsFromHistory(history) {
             var horse = (ch.horse && (ch.horse.sport_name || ch.horse.breed_name)) || 'Unknown horse';
             return {
                 kind: 'competitor',
-                main: (ch.head_nr ? '#' + ch.head_nr + '  ' : '') + horse,
+                number: ch.head_nr,
+                main: horse,
                 sub: (ch.rider || 'Unknown rider') + (ch.nation ? '  •  ' + ch.nation : ''),
+                flag: ch.nation_image,
                 right: new Date(e.timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                 timestamp: e.timestamp,
                 headNumber: ch.head_nr ? String(ch.head_nr) : '',
@@ -927,9 +1292,11 @@ function buildLiveCompetitorRows(entries) {
             var nation = e.rider && e.rider.nation && e.rider.nation.iso_code;
             return {
                 kind: 'competitor',
-                main: (e.headnumber ? '#' + e.headnumber + '  ' : '') + horse,
+                number: e.headnumber,
+                main: horse,
                 sub: rider + (nation ? '  •  ' + nation : ''),
                 right: formatClock(e.second),
+                flag: e.rider && e.rider.nation && e.rider.nation.flag_image,
                 seconds: e.second,
                 detail: function () { return buildCompetitorDetail(e); }
             };
@@ -949,7 +1316,7 @@ function parseLonginesLinks(html) {
         var base = u.split('/').pop().replace(/\.html?$/i, '');
         var mm = /^(startlist|resultlist)_(\d+)$/.exec(base);
         var label = mm ? (mm[1] === 'startlist' ? 'Start list' : 'Result list') + ' #' + mm[2] : base || u;
-        return { kind: 'link', main: '🔗  ' + label, sub: u, url: u };
+        return { kind: 'link', main: label + ' ↗', url: u };
     });
 }
 
@@ -966,6 +1333,11 @@ async function showLivePicker(parsedUrl, url) {
         return;
     }
 
+    // An event page has a name of its own; only a /live/ link is named after what is on.
+    if ((parseCMPonyUrl(url) || {}).type === 'C') {
+        nameUrl(url, response.competition_title);
+    }
+
     var stream = pickStreamFromStreams(response.streams, response.current_subpart_id || null)
         || (response.streams && response.streams[0]);
     var subpartId = stream && stream.subpart_id;
@@ -976,22 +1348,23 @@ async function showLivePicker(parsedUrl, url) {
     var ofThisStream = function (c) { return String(c.streamId) === String(parsedUrl.event_channel_id); };
     var recordings = page.recordings.filter(ofThisStream);
     if (recordings.length && !page.competitions.some(function (c) { return c.isLive && ofThisStream(c); })
-        && !(stream && stream.playlistfile && await playlistResponds(stream.playlistfile))) {
+        && !(stream && stream.playlistfile && await whileCurrent(playlistResponds(stream.playlistfile)))) {
         return showPicker('Live has ended — recordings', recordings, function (row) {
             browseAndPlay(row.url);
-        });
+        }, { unit: 'recording' });
     }
 
     // The live socket has the real wall-clock time each rider appeared, which the player
     // turns into a DVR start. Without it (socket refused, e.g. by origin) fall back to the
     // timeline the archive uses, whose offsets a live playlist cannot reach back to.
-    var history = stream && stream.channel_id ? await fetchLiveHistory(stream.channel_id) : null;
+    var history = stream && stream.channel_id ? await whileCurrent(fetchLiveHistory(stream.channel_id)) : null;
     var competitors = history ? buildLiveRowsFromHistory(history) : [];
     if (!competitors.length) {
         var entries = subpartId ? await fetchVideoDataEntriesForSubpart(String(subpartId), true) : null;
         competitors = entries ? buildLiveCompetitorRows(entries) : [];
     }
-    var links = parseLonginesLinks(html);
+    var current = page.competitions.filter(function (c) { return c.isLive && ofThisStream(c); })[0];
+    var links = resultsRow(current && current.resultsUrl).concat(parseLonginesLinks(html));
 
     // A link with ?head_number=<n> (the site's own "jump to this rider") goes straight there.
     var wanted = headNumberOf(url);
@@ -1007,17 +1380,15 @@ async function showLivePicker(parsedUrl, url) {
         return handlePlayerRedirect(parsedUrl, response, url);
     }
 
-    var picks = [{ kind: 'live', main: '🔴  Watch live', sub: response.competition_title || 'Live stream' }]
+    var picks = [{ kind: 'live', main: 'Watch live', sub: response.competition_title || 'Live stream' }]
         .concat(competitors, links);
     showPicker(response.competition_title || 'Live competition', picks, function (row) {
-        if (row.kind === 'link') {
-            window.open(row.url, '_blank', 'noopener');
-        } else if (row.kind === 'competitor' && stream && stream.playlistfile) {
+        if (row.kind === 'competitor' && stream && stream.playlistfile) {
             navigateToPlayer(stream.playlistfile, row.timestamp ? undefined : row.seconds, url, row.timestamp);
         } else {
             handlePlayerRedirect(parsedUrl, response, url);
         }
-    });
+    }, { unit: 'rider', poster: response.poster_url });
 }
 
 // Entry point for the Play button: offers a picker when the URL points at something
@@ -1051,7 +1422,7 @@ async function browseAndPlay(url) {
             } else {
                 browseAndPlay(row.url);
             }
-        });
+        }, { unit: 'competition' });
         return;
     }
 
@@ -1066,59 +1437,85 @@ async function browseAndPlay(url) {
             return;
         }
 
-        var rows = await buildCompetitorRows(response);
+        nameUrl(url, response.competition_title);
+        var found = await Promise.all([
+            buildCompetitorRows(response),
+            resultsUrlFor(String(response.part_id), url)
+        ]);
+        var rows = found[0];
         if (!rows.length) {
             // No horse/rider timeline for this competition; behave exactly as before.
             return handlePlayerRedirect(parsedUrl, response, url);
         }
 
-        var competitorPicks = [{ main: '▶  Start from the beginning', kind: 'start' }].concat(rows);
+        var competitorPicks = [{ main: 'Start from the beginning', kind: 'start' }]
+            .concat(rows, resultsRow(found[1]));
         showPicker(response.competition_title || 'Pick a horse / rider', competitorPicks, function (row) {
             if (row.kind === 'start') {
                 handlePlayerRedirect(parsedUrl, response, url);
             } else {
                 navigateToPlayer(row.playlistfile, row.seconds, url);
             }
-        });
+        }, { unit: 'rider', poster: response.poster_url });
         return;
     }
 
     return fetchPlayerData(url);
 }
 
-// Helper to display error messages and re-enable the play buttons
+// Shows the message where the viewer is looking: in the picker when it is open (its list stays,
+// so another row can be tried), on the home card otherwise.
 function displayError(message) {
     console.warn("fetchPlayerData", message);
-    var msgEl = document.getElementById('alert-message');
-    if (msgEl) {
-        msgEl.textContent = message;
-    }
-    document.getElementById('alert-box').style.display = 'block';
-    resetPlayButtons();
+    endLoading();
+    var inPicker = pickerIsOpen();
+    $(inPicker ? '#picker-error-message' : '#alert-message').text(message);
+    $(inPicker ? '#picker-error' : '#alert-box').prop('hidden', false);
 }
 
 $(window).on('load', function () {
-    $('#m3u8-placeholder')[0].value = localStorage.getItem('m3u8-link') || '';
-    $('#play-btn').prop('disabled', false);
+    var $link = $('#m3u8-placeholder');
+    $link.val(localStorage.getItem('m3u8-link') || '');
+    wirePicker();
+    renderRecent();
+
     $('#paste-btn').on('click', async function () {
         try {
             const clipboardText = await navigator.clipboard.readText();
-            document.getElementById('m3u8-placeholder').value = clipboardText;
+            $link.val(clipboardText);
             localStorage.setItem('m3u8-link', clipboardText);
+            hideErrors();
         } catch (err) {
             console.error('Failed to read clipboard contents: ', err);
+            displayError('Could not read the clipboard. Long-press the box and choose Paste.');
         }
     });
     $('#play-btn').on('click', function () {
-        document.getElementById('alert-box').style.display = 'none';
-        $('#play-btn').prop('disabled', true);
-        localStorage.setItem('m3u8-link', $('#m3u8-placeholder')[0].value);
-        rememberUrl($('#m3u8-placeholder')[0].value);
-        browseAndPlay($('#m3u8-placeholder')[0].value);
+        if (!$link.val().trim()) {
+            displayError('Paste a clipmyhorse or m3u8 link first.');
+            return;
+        }
+        openLink($link.val());
     });
-    $('#history-btn').on('click', function () {
-        document.getElementById('alert-box').style.display = 'none';
-        showHistoryPicker();
+    $link.on('keydown', function (e) {
+        if (e.key === 'Enter' && !$('#play-btn').prop('disabled')) {
+            this.blur();
+            $('#play-btn').trigger('click');
+        }
+    });
+    $('#clear-btn').on('click', function () {
+        $link.val('').trigger('focus');
+        localStorage.removeItem('m3u8-link');
+    });
+    $('#alert-close').on('click', hideErrors);
+    $('#history-btn').on('click', showHistoryPicker);
+
+    // Back from the player with the page restored as it was left: mid-loading.
+    window.addEventListener('pageshow', function (e) {
+        if (e.persisted) {
+            endLoading();
+            renderRecent();
+        }
     });
 
     // Only meaningful once CI has substituted a real sha into it.
@@ -1127,15 +1524,17 @@ $(window).on('load', function () {
         stamp.style.display = 'none';
     }
 
+    // Reloaded with a picker entry on top (its lists are gone): this is the home card again.
+    if (pickerLevel()) {
+        window.history.replaceState(null, '');
+    }
+
     // The player page's home button returns here as ?u=<original url> so the
     // same event/competition can be reopened and a different entry picked.
     var returnUrl = new URLSearchParams(window.location.search).get('u');
     if (returnUrl) {
-        $('#m3u8-placeholder')[0].value = returnUrl;
-        localStorage.setItem('m3u8-link', returnUrl);
-        rememberUrl(returnUrl);
-        history.replaceState(null, '', window.location.pathname);
-        browseAndPlay(returnUrl);
+        window.history.replaceState(null, '', window.location.pathname);
+        openLink(returnUrl);
     }
 });
 

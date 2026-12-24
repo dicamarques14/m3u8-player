@@ -1,23 +1,98 @@
 /* Shared across index.html and player/. Page-specific rules stay
    in each page's own <style> block. */
 
+:root {
+    color-scheme: dark;
+
+    --ink: #12141a;
+    --surface: #1b1e27;
+    --raised: #2a2f3c;
+    --line: #363c4b;
+    --text: #f4f5f7;
+    --muted: #aab1c1;
+    --gold: #ffcf3f;
+    --live: #ff5263;
+    --sire: #6cc4ff;
+    --dam: #ff8fc0;
+
+    /* Diagonal, corner to corner. The home page cycles its hue; bars reuse it as a thin strip. */
+    --rainbow: linear-gradient(135deg,
+            #ff2400, #e81d8c, #7b2ff7, #00c2ff, #00e0a8, #a8ff00, #ffb700, #ff2400);
+
+    /* SF Rounded on Apple devices, the device's own UI font elsewhere: nothing to download. */
+    --font: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+}
+
 body,
 html {
     height: 100%;
 }
 
-.navbar {
-    height: 60px;
-    background-color: #3d3f42;
+body {
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--font);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
 }
 
-/* True center regardless of side buttons' widths */
-.navbar-brand.center-abs {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    margin: 0;
-    white-space: nowrap;
+/* No 300ms wait and no double-tap zoom on controls; each has its own :active state instead of
+   the browser's grey flash. */
+button,
+a,
+input {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input {
+    font-family: inherit;
+}
+
+button:focus,
+a:focus {
+    outline: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+/* 44px square button holding one icon. */
+.icon-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text);
+}
+
+.icon-btn:hover {
+    color: var(--text);
+}
+
+.icon-btn:active {
+    background: var(--raised);
+}
+
+.icon-btn svg {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 /* Hue cycle reads as RGB-ish rainbow on emoji (gradient clip often hides glyphs). */
@@ -34,4 +109,10 @@ html {
 .unicorn-rgb {
     display: inline-block;
     animation: unicorn-rgb-hue 4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .unicorn-rgb {
+        animation: none;
+    }
 }
